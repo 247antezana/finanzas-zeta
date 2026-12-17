@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Finanzas">
+<meta name="theme-color" content="#eef1f4">
+<title>Finanzas</title>
+<style>
+:root{
+  --fondo:#eef1f4; --papel:#ffffff; --tinta:#1d2733; --suave:#6b7785; --linea:#d9dfe6;
+  --acento:#0f6e7a; --gasto:#b4443a; --ingreso:#2f7d4f;
+}
+@media (prefers-color-scheme: dark){
+  :root{--fondo:#12171c; --papel:#1b222a; --tinta:#e8edf2; --suave:#93a0ad; --linea:#2c3641; --acento:#4fb3bf; --gasto:#e27d71; --ingreso:#6cc08b;}
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--fondo);color:var(--tinta);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+  padding-top:env(safe-area-inset-top,0px)}
+main{max-width:560px;margin:0 auto;padding:16px 16px calc(84px + env(safe-area-inset-bottom,0px))}
+h1{font-size:26px;font-weight:700;margin-bottom:14px}
+h2{font-size:17px;font-weight:650;margin:22px 0 8px}
+.card{background:var(--papel);border:1px solid var(--linea);border-radius:14px;padding:14px;margin-bottom:10px}
+.grande{font-size:34px;font-weight:700;letter-spacing:-.5px}
+.fila{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.suave{color:var(--suave);font-size:14px}
+.gasto{color:var(--gasto)} .ingreso{color:var(--ingreso)}
+.trio{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.trio .card{margin:0}
+.num{font-size:20px;font-weight:650}
+input,select,textarea{width:100%;font:inherit;color:var(--tinta);background:var(--fondo);border:1px solid var(--linea);border-radius:10px;padding:10px 12px}
+textarea{min-height:110px}
+.form{display:grid;gap:8px}
+.dos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 14px;background:var(--acento);color:#fff;cursor:pointer}
+button.sec{background:transparent;color:var(--acento);border:1px solid var(--linea)}
+button.mini{padding:6px 10px;font-size:14px}
+button.borrar{background:transparent;color:var(--gasto);padding:6px 8px}
+.barra{height:8px;border-radius:6px;background:var(--linea);overflow:hidden;margin:8px 0 6px}
+.barra>i{display:block;height:100%;background:var(--acento)}
+.accion{display:grid;grid-template-columns:1fr auto auto;gap:6px;margin-top:8px}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--papel);border-top:1px solid var(--linea);
+  display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;background:transparent;color:var(--suave);padding:10px 2px;font-size:12px;border-radius:8px}
+nav button.on{color:var(--acento);background:var(--fondo)}
+.vacio{padding:18px 4px;color:var(--suave)}
+.tag{font-size:12px;color:var(--acento);border:1px solid var(--linea);border-radius:6px;padding:1px 6px;margin-left:6px}
+code{background:var(--fondo);padding:2px 5px;border-radius:5px;font-size:13px;word-break:break-all}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+const KEY = 'finanzas.v1';
+const vacio = () => ({ movs: [], ahorros: [], deudas: [], metas: [] });
+let db = cargar();
+let tab = 'resumen';
+
+function cargar() {
+  try {
+    const r = localStorage.getItem(KEY);
+    if (r) return Object.assign(vacio(), JSON.parse(r));
+  } catch (e) {}
+  return vacio();
+}
+function guardar() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch (e) { alert('No se pudo guardar en este navegador.'); }
+}
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const hoy = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const fmt = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 });
+const clp = n => fmt.format(n || 0);
+
+function h(tag, attrs, ...hijos) {
+  const el = document.createElement(tag);
+  for (const k in (attrs || {})) {
+    if (k === 'class') el.className = attrs[k];
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), attrs[k]);
+    else el.setAttribute(k, attrs[k]);
+  }
+  for (const c of hijos.flat()) if (c != null) el.append(c.nodeType ? c : document.createTextNode(c));
+  return el;
+}
+
+// Parsea montos tipo "5990", "5.990", "$5.990", "5990.00", "5990,00"
+function parseMonto(s) {
+  s = String(s || '').replace(/[^\d.,]/g, '');
+  s = s.replace(/[.,]\d{1,2}$/, '');
+  return parseInt(s.replace(/[.,]/g, ''), 10) || 0;
+}
+
+// Importa un pago que llega por link: ?m=5990&c=Jumbo
+function importarURL() {
+  const p = new URLSearchParams(location.search);
+  const m = parseMonto(p.get('m'));
+  if (!m) return;
+  const c = (p.get('c') || 'Pago con Apple Pay').slice(0, 80);
+  const dup = db.movs.find(x => x.origen === 'wallet' && x.monto === m && x.desc === c && Date.now() - x.ts < 120000);
+  if (!dup) {
+    db.movs.push({ id: uid(), ts: Date.now(), fecha: hoy(), tipo: 'gasto', monto: m, desc: c, origen: 'wallet' });
+    guardar();
+  }
+  history.replaceState(null, '', location.pathname);
+}
+
+const TABS = [['resumen', 'Resumen'], ['movs', 'Movimientos'], ['ahorros', 'Ahorros'], ['deudas', 'Deudas'], ['metas', 'Metas'], ['mas', 'Más']];
+
+function render() {
+  const nav = document.getElementById('nav');
+  nav.replaceChildren(...TABS.map(([id, nombre]) =>
+    h('button', { class: id === tab ? 'on' : '', onclick: () => { tab = id; render(); window.scrollTo(0, 0); } }, nombre)));
+  const app = document.getElementById('app');
+  app.replaceChildren(({ resumen: vResumen, movs: vMovs, ahorros: () => vLista(CFG.ahorros), deudas: () => vLista(CFG.deudas), metas: () => vLista(CFG.metas), mas: vMas })[tab]());
+}
+
+function vResumen() {
+  const mes = hoy().slice(0, 7);
+  const delMes = db.movs.filter(m => m.fecha.startsWith(mes));
+  const ing = delMes.filter(m => m.tipo === 'ingreso').reduce((a, m) => a + m.monto, 0);
+  const gas = delMes.filter(m => m.tipo === 'gasto').reduce((a, m) => a + m.monto, 0);
+  const ahorro = db.ahorros.reduce((a, x) => a + x.monto, 0);
+  const deuda = db.deudas.reduce((a, x) => a + Math.max(0, x.total - x.pagado), 0);
+  return h('div', {},
+    h('h1', {}, 'Resumen'),
+    h('div', { class: 'card' },
+      h('div', { class: 'suave' }, 'Saldo del mes'),
+      h('div', { class: 'grande' }, clp(ing - gas))),
+    h('div', { class: 'trio' },
+      h('div', { class: 'card' }, h('div', { class: 'suave' }, 'Ingresos'), h('div', { class: 'num ingreso' }, clp(ing))),
+      h('div', { class: 'card' }, h('div', { class: 'suave' }, 'Gastos'), h('div', { class: 'num gasto' }, clp(gas))),
+      h('div', { class: 'card' }, h('div', { class: 'suave' }, 'Ahorrado'), h('div', { class: 'num' }, clp(ahorro))),
+      h('div', { class: 'card' }, h('div', { class: 'suave' }, 'Deuda pendiente'), h('div', { class: 'num' }, clp(deuda)))),
+    h('h2', {}, 'Metas'),
+    db.metas.length ? db.metas.map(m => barra(m.nombre, m.actual, m.objetivo)) : h('div', { class: 'vacio' }, 'Sin metas todavía. Crea una en la pestaña Metas.'));
+}
+
+function barra(nombre, val, max) {
+  const pct = max > 0 ? Math.min(100, Math.round(val / max * 100)) : 0;
+  return h('div', { class: 'card' },
+    h('div', { class: 'fila' }, h('b', {}, nombre), h('span', { class: 'suave' }, pct + '%')),
+    h('div', { class: 'barra' }, h('i', { style: 'width:' + pct + '%' })),
+    h('div', { class: 'suave' }, clp(val) + ' de ' + clp(max)));
+}
+
+function vMovs() {
+  const tipo = h('select', {}, h('option', { value: 'gasto' }, 'Gasto'), h('option', { value: 'ingreso' }, 'Ingreso'));
+  const monto = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Monto' });
+  const desc = h('input', { type: 'text', placeholder: 'Descripción' });
+  const add = () => {
+    const m = parseMonto(monto.value);
+    if (!m) return monto.focus();
+    db.movs.push({ id: uid(), ts: Date.now(), fecha: hoy(), tipo: tipo.value, monto: m, desc: desc.value.trim() || (tipo.value === 'gasto' ? 'Gasto' : 'Ingreso'), origen: 'manual' });
+    guardar(); render();
+  };
+  const lista = [...db.movs].sort((a, b) => b.ts - a.ts).slice(0, 200);
+  return h('div', {},
+    h('h1', {}, 'Movimientos'),
+    h('div', { class: 'card form' }, h('div', { class: 'dos' }, tipo, monto), desc, h('button', { onclick: add }, 'Agregar')),
+    lista.length ? lista.map(m => h('div', { class: 'card fila' },
+      h('div', {},
+        h('div', {}, m.desc, m.origen === 'wallet' ? h('span', { class: 'tag' }, 'wallet') : null),
+        h('div', { class: 'suave' }, m.fecha)),
+      h('div', { class: 'fila' },
+        h('b', { class: m.tipo }, (m.tipo === 'gasto' ? '-' : '+') + clp(m.monto)),
+        h('button', { class: 'borrar', 'aria-label': 'Borrar', onclick: () => { db.movs = db.movs.filter(x => x.id !== m.id); guardar(); render(); } }, 'Borrar'))))
+      : h('div', { class: 'vacio' }, 'Sin movimientos todavía.'));
+}
+
+const CFG = {
+  ahorros: { titulo: 'Ahorros', nombrePh: 'Nombre (ej: fondo de emergencia)', montoPh: 'Monto inicial', val: 'monto', max: null, nuevo: (n, m) => ({ nombre: n, monto: m }) },
+  deudas: { titulo: 'Deudas', nombrePh: 'A quién le debes', montoPh: 'Monto total', val: 'pagado', max: 'total', nuevo: (n, m) => ({ nombre: n, total: m, pagado: 0 }) },
+  metas: { titulo: 'Metas', nombrePh: 'Meta (ej: notebook)', montoPh: 'Monto objetivo', val: 'actual', max: 'objetivo', nuevo: (n, m) => ({ nombre: n, objetivo: m, actual: 0 }) }
+};
+CFG.ahorros.key = 'ahorros'; CFG.deudas.key = 'deudas'; CFG.metas.key = 'metas';
+
+function vLista(c) {
+  const nombre = h('input', { type: 'text', placeholder: c.nombrePh });
+  const monto = h('input', { type: 'text', inputmode: 'numeric', placeholder: c.montoPh });
+  const add = () => {
+    const m = parseMonto(monto.value), n = nombre.value.trim();
+    if (!n) return nombre.focus();
+    if (!m && c.key !== 'ahorros') return monto.focus();
+    db[c.key].push(Object.assign({ id: uid() }, c.nuevo(n, m)));
+    guardar(); render();
+  };
+  const items = db[c.key].map(it => {
+    const inp = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Monto' });
+    const mover = signo => {
+      const m = parseMonto(inp.value);
+      if (!m) return inp.focus();
+      it[c.val] = Math.max(0, it[c.val] + signo * m);
+      if (c.max) it[c.val] = Math.min(it[c.max], it[c.val]);
+      guardar(); render();
+    };
+    const cabeza = c.max
+      ? [barra(it.nombre, it[c.val], it[c.max]).childNodes]
+      : [h('div', { class: 'fila' }, h('b', {}, it.nombre), h('b', {}, clp(it.monto)))];
+    return h('div', { class: 'card' },
+      ...(c.max ? [...barra(it.nombre, it[c.val], it[c.max]).childNodes] : cabeza.flat()),
+      c.key === 'deudas' ? h('div', { class: 'suave' }, 'Falta pagar ' + clp(it.total - it.pagado)) : null,
+      h('div', { class: 'accion' }, inp,
+        h('button', { class: 'mini', onclick: () => mover(1) }, c.key === 'deudas' ? 'Abonar' : 'Sumar'),
+        h('button', { class: 'mini sec', onclick: () => mover(-1) }, 'Restar')),
+      h('div', { class: 'fila', style: 'margin-top:6px' }, h('span', {}),
+        h('button', { class: 'borrar', onclick: () => { db[c.key] = db[c.key].filter(x => x.id !== it.id); guardar(); render(); } }, 'Borrar')));
+  });
+  return h('div', {},
+    h('h1', {}, c.titulo),
+    h('div', { class: 'card form' }, nombre, monto, h('button', { onclick: add }, 'Agregar')),
+    items.length ? items : h('div', { class: 'vacio' }, 'Nada por aquí todavía.'));
+}
+
+function vMas() {
+  const caja = h('textarea', { placeholder: 'Pega aquí un respaldo para restaurar' });
+  const estado = h('div', { class: 'suave' });
+  const base = location.origin + location.pathname;
+  return h('div', {},
+    h('h1', {}, 'Más'),
+    h('h2', {}, 'Respaldo'),
+    h('div', { class: 'card form' },
+      h('div', { class: 'suave' }, 'Tus datos viven solo en este celular. Si borras los datos de Safari, se pierden. Copia un respaldo de vez en cuando y guárdalo en Notas.'),
+      h('button', { onclick: async () => {
+        try { await navigator.clipboard.writeText(JSON.stringify(db)); estado.textContent = 'Respaldo copiado.'; }
+        catch (e) { caja.value = JSON.stringify(db); estado.textContent = 'Copia el texto de abajo a mano.'; }
+      } }, 'Copiar respaldo'),
+      caja,
+      h('button', { class: 'sec', onclick: () => {
+        try {
+          const d = JSON.parse(caja.value);
+          if (!d || !Array.isArray(d.movs)) throw 0;
+          if (!confirm('Esto reemplaza todos tus datos actuales. ¿Seguir?')) return;
+          db = Object.assign(vacio(), d); guardar(); render();
+        } catch (e) { estado.textContent = 'Ese texto no es un respaldo válido.'; }
+      } }, 'Restaurar respaldo'),
+      estado),
+    h('h2', {}, 'Link para el atajo del wallet'),
+    h('div', { class: 'card' },
+      h('div', { class: 'suave' }, 'El atajo debe abrir este link, cambiando MONTO y COMERCIO por las variables de la transacción:'),
+      h('p', { style: 'margin-top:8px' }, h('code', {}, base + '?m=MONTO&c=COMERCIO'))));
+}
+
+importarURL();
+render();
+</script>
+</body>
+</html>
