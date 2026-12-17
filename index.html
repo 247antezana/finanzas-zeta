@@ -60,6 +60,7 @@ const KEY = 'finanzas.v1';
 const vacio = () => ({ movs: [], ahorros: [], deudas: [], metas: [] });
 let db = cargar();
 let tab = 'resumen';
+let mesSel = 'todos';
 
 function cargar() {
   try {
@@ -158,13 +159,19 @@ function vMovs() {
     db.movs.push({ id: uid(), ts: Date.now(), fecha: hoy(), tipo: tipo.value, monto: m, desc: desc.value.trim() || (tipo.value === 'gasto' ? 'Gasto' : 'Ingreso'), origen: 'manual' });
     guardar(); render();
   };
-  const lista = [...db.movs].sort((a, b) => b.ts - a.ts).slice(0, 200);
+  const meses = [...new Set(db.movs.map(m => m.fecha.slice(0, 7)))].sort().reverse();
+  const selMes = h('select', { onchange: e => { mesSel = e.target.value; render(); } },
+    h('option', { value: 'todos' }, 'Todos los meses'), ...meses.map(x => h('option', { value: x }, x)));
+  selMes.value = mesSel;
+  const lista = db.movs.filter(m => mesSel === 'todos' || m.fecha.startsWith(mesSel))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.ts - a.ts).slice(0, 500);
   return h('div', {},
     h('h1', {}, 'Movimientos'),
     h('div', { class: 'card form' }, h('div', { class: 'dos' }, tipo, monto), desc, h('button', { onclick: add }, 'Agregar')),
+    h('div', { class: 'card' }, selMes),
     lista.length ? lista.map(m => h('div', { class: 'card fila' },
       h('div', {},
-        h('div', {}, m.desc, m.origen === 'wallet' ? h('span', { class: 'tag' }, 'wallet') : null),
+        h('div', {}, m.desc, m.origen === 'wallet' ? h('span', { class: 'tag' }, 'wallet') : null, m.origen === 'cartola' ? h('span', { class: 'tag' }, 'cartola') : null),
         h('div', { class: 'suave' }, m.fecha)),
       h('div', { class: 'fila' },
         h('b', { class: m.tipo }, (m.tipo === 'gasto' ? '-' : '+') + clp(m.monto)),
@@ -230,6 +237,18 @@ function vMas() {
         catch (e) { caja.value = JSON.stringify(db); estado.textContent = 'Copia el texto de abajo a mano.'; }
       } }, 'Copiar respaldo'),
       caja,
+      h('button', { onclick: () => {
+        try {
+          const d = JSON.parse(caja.value);
+          if (!d || !Array.isArray(d.movs)) throw 0;
+          let nuevos = 0;
+          for (const k of ['movs', 'ahorros', 'deudas', 'metas']) {
+            const ids = new Set(db[k].map(x => x.id));
+            for (const it of (d[k] || [])) if (it && it.id && !ids.has(it.id)) { db[k].push(it); ids.add(it.id); if (k === 'movs') nuevos++; }
+          }
+          guardar(); alert(nuevos + ' movimientos nuevos sumados.'); render();
+        } catch (e) { estado.textContent = 'Ese texto no es un respaldo válido.'; }
+      } }, 'Sumar datos (sin borrar los tuyos)'),
       h('button', { class: 'sec', onclick: () => {
         try {
           const d = JSON.parse(caja.value);
